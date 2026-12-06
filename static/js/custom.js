@@ -1052,7 +1052,7 @@
     });
 
     lightbox.addEventListener('click', (event) => {
-      if (event.target.closest('[data-reader-lightbox-close]')) {
+      if (event.target.closest('[data-reader-lightbox-close]') || event.target === lightboxDialog || event.target === lightboxCaption || event.target === lightboxImage.closest('figure')) {
         closeLightbox();
       }
     });

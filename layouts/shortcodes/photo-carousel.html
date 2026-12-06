@@ -1,0 +1,153 @@
+{{- $label := .Get "label" | default "文章照片" -}}
+{{- $photos := slice -}}
+{{- range split (.Get "images") "," -}}
+  {{- with $.Page.Resources.GetMatch (trim . " ") -}}
+    {{- if eq .ResourceType "image" -}}{{- $photos = $photos | append . -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if $photos -}}
+{{- if not (.Page.Store.Get "photo-carousel-styles") -}}
+{{- .Page.Store.Set "photo-carousel-styles" true -}}
+<style>
+.photo-carousel { margin: 1.8em 0; min-width: 0; }
+.photo-carousel__label { color: var(--secondary); font-size: 14px; margin-bottom: 10px; }
+.photo-carousel__stage { position: relative; overflow: hidden; border: 1px solid transparent; border-radius: 8px; background: var(--entry); }
+.photo-carousel__track { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.photo-carousel__track::-webkit-scrollbar { display: none; }
+.post-content a.photo-carousel__slide { flex: 0 0 100%; min-width: 0; height: min(72vh, 600px); display: flex; align-items: center; justify-content: center; scroll-snap-align: start; scroll-snap-stop: always; box-shadow: none; }
+.post-content .photo-carousel__slide img { display: block; width: 100%; height: 100%; max-height: 100%; margin: 0; object-fit: contain; border-radius: 0; }
+.photo-carousel__counter { position: absolute; top: 12px; right: 12px; border-radius: 20px; padding: 4px 10px; background: #000b; color: #fff; font: 13px/1.5 sans-serif; pointer-events: none; }
+.photo-carousel__arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 1px solid #fff6; border-radius: 50%; color: #fff; background: #0009; cursor: pointer; }
+.photo-carousel__arrow--prev { left: 10px; }
+.photo-carousel__arrow--next { right: 10px; }
+.photo-carousel__arrow:disabled { opacity: .3; cursor: default; }
+.photo-carousel__footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+.photo-carousel__hint { color: var(--secondary); font-size: 12px; }
+.photo-carousel__dots { display: flex; justify-content: center; }
+.photo-carousel__dot { width: 28px; height: 32px; display: grid; place-items: center; cursor: pointer; }
+.photo-carousel__dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--secondary); opacity: .35; }
+.photo-carousel__dot[aria-current="true"]::before { background: var(--primary); opacity: 1; transform: scale(1.3); }
+.photo-carousel [hidden] { display: none !important; }
+.photo-carousel-viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 64px 24px; border: 0; background: rgba(8, 11, 18, .92); color: #fff; box-sizing: border-box; }
+.photo-carousel-viewer[open] { display: grid; place-items: center; }
+.photo-carousel-viewer::backdrop { background: rgba(8, 11, 18, .82); }
+.photo-carousel-viewer img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100dvh - 128px); object-fit: contain; }
+.photo-carousel-viewer__close { position: absolute; right: 16px; top: 16px; width: 44px; height: 44px; border: 1px solid #fff8; border-radius: 50%; background: #0008; color: #fff; cursor: pointer; font: 28px/1 sans-serif; }
+.photo-carousel a:focus-visible, .photo-carousel button:focus-visible, .photo-carousel__track:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; }
+@media (max-width: 640px) {
+  .post-content a.photo-carousel__slide { height: min(65svh, 480px); }
+  .photo-carousel__arrow { width: 36px; height: 44px; border-radius: 18px; }
+  .photo-carousel__arrow--prev { left: 4px; }
+  .photo-carousel__arrow--next { right: 4px; }
+}
+</style>
+{{- end -}}
+<section class="photo-carousel" aria-label="{{ $label }}" aria-roledescription="相簿">
+  <div class="photo-carousel__label">{{ $label }}</div>
+  <div class="photo-carousel__stage">
+    <div class="photo-carousel__track" tabindex="0" role="region" aria-label="{{ $label }}，左右滑動或使用方向鍵切換">
+      {{- range $index, $photo := $photos -}}
+      {{- $preview := $photo -}}
+      {{- if in (slice "image/jpeg" "image/png" "image/webp") $photo.MediaType.Type -}}
+        {{- $preview = $photo.Fit "1440x1600 webp q85" -}}
+      {{- end -}}
+      <a class="photo-carousel__slide" href="{{ $photo.RelPermalink }}" aria-label="{{ $label }}第 {{ add $index 1 }} 張，共 {{ len $photos }} 張，查看原圖">
+        <img src="{{ $preview.RelPermalink }}" width="{{ $preview.Width }}" height="{{ $preview.Height }}" alt="{{ $label }}（{{ add $index 1 }}）" loading="lazy" decoding="async">
+      </a>
+      {{- end -}}
+    </div>
+    <span class="photo-carousel__counter" hidden></span>
+    <button type="button" class="photo-carousel__arrow photo-carousel__arrow--prev" aria-label="上一張照片" hidden>←</button>
+    <button type="button" class="photo-carousel__arrow photo-carousel__arrow--next" aria-label="下一張照片" hidden>→</button>
+  </div>
+  <div class="photo-carousel__footer">
+    <span class="photo-carousel__hint">左右滑動 · 點圖放大</span>
+    <div class="photo-carousel__dots" role="group" aria-label="選擇照片" hidden></div>
+  </div>
+</section>
+<script>
+(() => {
+  const rail = document.currentScript.previousElementSibling;
+  const track = rail.querySelector('.photo-carousel__track');
+  const slides = [...track.children];
+  const prev = rail.querySelector('.photo-carousel__arrow--prev');
+  const next = rail.querySelector('.photo-carousel__arrow--next');
+  const counter = rail.querySelector('.photo-carousel__counter');
+  const dots = rail.querySelector('.photo-carousel__dots');
+  const viewer = document.createElement('dialog');
+  viewer.className = 'photo-carousel-viewer';
+  viewer.setAttribute('aria-label', '圖片預覽');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'photo-carousel-viewer__close';
+  close.setAttribute('aria-label', '關閉圖片預覽');
+  close.textContent = '×';
+  const enlarged = document.createElement('img');
+  viewer.append(close, enlarged);
+  document.body.append(viewer);
+  let trigger = null;
+  let previousOverflow = '';
+  slides.forEach(slide => slide.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    trigger = slide;
+    enlarged.src = slide.href;
+    enlarged.alt = slide.querySelector('img').alt;
+    previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    viewer.showModal();
+    close.focus({ preventScroll: true });
+  }));
+  close.addEventListener('click', () => viewer.close());
+  viewer.addEventListener('click', event => { if (event.target === viewer) viewer.close(); });
+  viewer.addEventListener('close', () => {
+    document.body.style.overflow = previousOverflow;
+    enlarged.removeAttribute('src');
+    trigger?.focus({ preventScroll: true });
+  });
+  let current = 0;
+  let pending = false;
+  const move = index => track.scrollTo({ left: Math.max(0, Math.min(slides.length - 1, index)) * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  const update = () => {
+    current = Math.max(0, Math.min(slides.length - 1, Math.round(track.scrollLeft / (track.clientWidth || 1))));
+    counter.textContent = `${current + 1} / ${slides.length}`;
+    prev.disabled = current === 0;
+    next.disabled = current === slides.length - 1;
+    [...dots.children].forEach((dot, index) => dot.setAttribute('aria-current', String(index === current)));
+  };
+  if (slides.length > 1) {
+    [prev, next, counter, dots].forEach(element => element.hidden = false);
+    slides.forEach((slide, index) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'photo-carousel__dot';
+      dot.setAttribute('aria-label', `第 ${index + 1} 張照片`);
+      dot.addEventListener('click', () => move(index));
+      dots.append(dot);
+    });
+    prev.addEventListener('click', () => move(current - 1));
+    next.addEventListener('click', () => move(current + 1));
+    track.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      move(current + (event.key === 'ArrowRight' ? 1 : -1));
+    });
+    track.addEventListener('scroll', () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { update(); pending = false; });
+    }, { passive: true });
+    let width = track.clientWidth;
+    new ResizeObserver(() => {
+      if (track.clientWidth === width) return;
+      width = track.clientWidth;
+      track.scrollTo({ left: current * width, behavior: 'instant' });
+      update();
+    }).observe(track);
+  } else {
+    rail.querySelector('.photo-carousel__hint').textContent = '點圖放大';
+  }
+  update();
+})();
+</script>
+{{- end -}}
