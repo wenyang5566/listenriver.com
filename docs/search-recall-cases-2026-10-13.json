@@ -237,7 +237,8 @@
     },
     {
       "kind": "no-results",
-      "query": "riverzznomatchxyz987654321",
+      "query": "\"riverzznomatchxyz987654321\"",
+      "note": "Use an exact phrase: Chinese Pagefind segmentation can otherwise match a short token such as the R in Win + R when new technical articles are indexed.",
       "expectedUrls": [],
       "zeroResults": true
     }

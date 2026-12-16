@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('editorial selections, topic entrances and recent articles resolve', async ({ page, request }) => {
   await page.goto('/');
@@ -69,21 +70,27 @@ test('featured pool supports manual navigation and changes opening on repeat vis
 });
 
 test('homepage font loads its subset and fetches the original only for remainder characters', async ({ page }) => {
+  const fontCss = await readFile(new URL('../assets/css/river-home-font.css', import.meta.url), 'utf8');
+  const remainderRange = fontCss.match(/font-family: "River Remainder";[\s\S]*?unicode-range:\s*([^;]+)/)[1];
+  const cjkRange = remainderRange.split(',').map(range => parseInt(range.trim().slice(2).split('-')[0], 16))
+    .find(code => code >= 0x4e00 && code <= 0x9fff);
+  expect(cjkRange).toBeDefined();
+  const remainderCharacter = String.fromCodePoint(cjkRange);
   const fonts = [];
   page.on('request', request => { if (request.url().endsWith('.woff2')) fonts.push(new URL(request.url()).pathname); });
   await page.goto('/');
   await page.evaluate(() => document.fonts.ready);
   expect(fonts).toContain('/fonts/river-home.woff2');
   expect(fonts).not.toContain('/fonts/river-sans.woff2');
-  await page.evaluate(() => {
+  await page.evaluate(character => {
     const sample = document.createElement('span');
-    sample.textContent = '三';
+    sample.textContent = character;
     sample.style.fontFamily = getComputedStyle(document.body).fontFamily;
     document.body.append(sample);
-  });
+  }, remainderCharacter);
   await expect.poll(() => fonts.includes('/fonts/river-sans.woff2')).toBeTruthy();
   await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.fonts.check('500 32px "River Remainder"', '三'))).toBeTruthy();
+  expect(await page.evaluate(character => document.fonts.check('500 32px "River Remainder"', character), remainderCharacter)).toBeTruthy();
 });
 
 test('homepage analytics retains one page-view configuration with low download priority', async ({ page }) => {
