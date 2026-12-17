@@ -14,16 +14,17 @@ test('like errors are visible, retry works, and duplicate clicks stay pending',a
   await button.click();
   await expect(page.locator('[data-post-interactions-status]')).toContainText('請再按一次重試');
   await expect(button).not.toHaveClass(/is-liked/);
-  await expect(page.locator('.post-rabbit-burst')).toHaveCount(0);
+  await expect(page.locator('.post-rabbit-burst')).toHaveCount(0,{timeout:2000});
+  await page.addStyleTag({content:'.post-rabbit-burst { animation-play-state: paused; }'});
   await button.dblclick();
   await expect(page.locator('[data-post-interactions-status]')).toBeHidden();
   await expect(button).toHaveClass(/is-liked/);
   await expect(button).not.toHaveAttribute('aria-busy','true');
   expect(attempts).toBe(2);
-  await expect(page.locator('.post-rabbit-burst')).toHaveCount(6);
+  await expect.poll(()=>page.locator('.post-rabbit-burst').count()).toBeGreaterThanOrEqual(6);
   await expect(page.locator('.post-rabbit-burst')).toHaveCount(0,{timeout:2000});
 });
-for (const width of [390,1440]) for (const theme of ['light','dark']) test(`rabbit celebration at ${width}px in ${theme}`,async({page})=>{
+for (const width of [320,390,1440]) for (const theme of ['light','dark']) test(`rabbit celebration at ${width}px in ${theme}`,async({page})=>{
   await page.setViewportSize({width,height:900});
   await page.addInitScript(theme=>localStorage.setItem('pref-theme',theme),theme);
   await page.route('**/stats?*',route=>route.fulfill({json:{views:2,likes:0}}));
@@ -37,13 +38,26 @@ for (const width of [390,1440]) for (const theme of ['light','dark']) test(`rabb
   const button=page.locator('[data-post-like-button]');
   await button.focus();
   await expect.poll(()=>page.evaluate(()=>performance.getEntriesByType('resource').some(entry=>entry.name.endsWith('/images/post-rabbit.webp')))).toBe(true);
-  await button.click();
+  // Inspect the immediate feedback while the API response is held indefinitely.
+  await page.addStyleTag({content:'.post-rabbit-burst { animation-play-state: paused; animation-delay: -0.2s; }'});
+  await button.evaluate(button => {
+    const start = performance.now();
+    window.rabbitFeedback = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('.post-rabbit-burst')) return;
+        observer.disconnect();
+        resolve(performance.now() - start);
+      });
+      observer.observe(document.body, { childList: true });
+    });
+    button.click();
+  });
   await expect(button).toHaveAttribute('aria-busy','true');
   await expect(page.locator('[data-post-likes]').first()).not.toHaveText('1');
-  await expect(page.locator('.post-rabbit-burst')).toHaveCount(0);
+  await expect(page.locator('.post-rabbit-burst')).toHaveCount(6);
+  // Timing is measured separately; this test proves feedback precedes the response.
+  await page.evaluate(() => window.rabbitFeedback);
   await expect.poll(()=>typeof releaseLike).toBe('function');
-  // Pause only the celebration so its image and visual state can be inspected.
-  await page.addStyleTag({content:'.post-rabbit-burst { animation-play-state: paused; animation-delay: -0.2s; }'});
   releaseLike();
   const rabbits=page.locator('.post-rabbit-burst');
   await expect(rabbits).toHaveCount(6);

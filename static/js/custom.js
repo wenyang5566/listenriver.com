@@ -581,13 +581,17 @@
     const content = document.querySelector('.post-content');
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const rabbitImageSrc = '/images/post-rabbit.webp';
+    let decodedRabbitImage = null;
     let rabbitImageReady;
     const prepareRabbitImage = () => {
       if (!rabbitImageReady) {
         const image = new Image(44, 44);
         image.alt = '';
         image.src = rabbitImageSrc;
-        rabbitImageReady = image.decode().then(() => image).catch(() => {
+        rabbitImageReady = image.decode().then(() => {
+          decodedRabbitImage = image;
+          return image;
+        }).catch(() => {
           rabbitImageReady = null;
           return null;
         });
@@ -599,6 +603,20 @@
     const status = root.querySelector('[data-post-interactions-status]');
     const announce = message => { if (status) { status.textContent = message; status.hidden = !message; } };
     let isLikePending = false;
+    let likeRevision = 0;
+    let feedbackSequence = 0;
+    const activeRabbits = new Map();
+    let rabbitFrame = 0;
+    const cancelRabbitFeedback = () => {
+      feedbackSequence += 1;
+      cancelAnimationFrame(rabbitFrame);
+      rabbitFrame = 0;
+      activeRabbits.forEach(cleanup => cleanup());
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) cancelRabbitFeedback();
+    });
+    window.addEventListener('pagehide', cancelRabbitFeedback);
     const scheduleIdle = window.requestIdleCallback || function(callback) {
       window.setTimeout(callback, 700);
     };
@@ -641,14 +659,56 @@
       likeButtons.forEach((button) => button.classList.add('is-liked'));
     }
 
+    // Begin feedback on press; only an activated click submits a like.
+    function showPressFeedback(button) {
+      if (!apiBase) return;
+      const sequence = ++feedbackSequence;
+      const feedbackDeadline = performance.now() + 150;
+      const preparedRabbit = prepareRabbitImage();
+
+      const icon = button.querySelector('.post-like-button__icon, .post-floating-tools__icon');
+      if (icon) {
+        icon.getAnimations().forEach(animation => animation.cancel());
+        icon.animate(prefersReducedMotion.matches
+          ? [{ opacity: 0.5 }, { opacity: 1 }]
+          : [{ transform: 'scale(0.92)' }, { transform: 'scale(1.1)', offset: 0.45 }, { transform: 'scale(1)' }],
+        { duration: prefersReducedMotion.matches ? 160 : 180, easing: 'ease' });
+      }
+
+      // Acknowledge the press without waiting for the interaction API.
+      // Counts and the saved liked state still require a successful response.
+      const launch = image => {
+        if (!image || document.hidden || !button.isConnected || sequence !== feedbackSequence
+          || performance.now() > feedbackDeadline || rabbitFrame) return;
+        rabbitFrame = requestAnimationFrame(() => { rabbitFrame = 0; });
+        const reduce = prefersReducedMotion.matches;
+        launchRabbitBurst(button, image, reduce ? 1 : 6, reduce, activeRabbits);
+      };
+      if (decodedRabbitImage) launch(decodedRabbitImage);
+      else preparedRabbit.then(launch);
+    }
+
     likeButtons.forEach((button) => {
       button.addEventListener('pointerenter', prepareRabbitImage, { passive: true });
       button.addEventListener('focus', prepareRabbitImage);
-      button.addEventListener('click', async () => {
-        if (!apiBase || isLikePending) return;
+      let pointerFeedback = false;
+      button.addEventListener('pointerdown', event => {
+        if (!event.isPrimary || event.button !== 0 || !apiBase) return;
+        pointerFeedback = true;
+        showPressFeedback(button);
+      }, { passive: true });
+      button.addEventListener('pointercancel', () => {
+        pointerFeedback = false;
+        feedbackSequence += 1;
+      }, { passive: true });
+      button.addEventListener('click', async event => {
+        if (!apiBase) return;
+        if (!pointerFeedback || event.detail === 0) showPressFeedback(button);
+        pointerFeedback = false;
 
+        if (isLikePending) return;
         isLikePending = true;
-        const preparedRabbit = prepareRabbitImage();
+        likeRevision += 1;
         announce('');
         likeButtons.forEach((item) => {
           item.classList.add('is-busy');
@@ -669,12 +729,6 @@
           announce('');
           likeButtons.forEach(item => item.removeAttribute('title'));
           root.classList.remove('post-interactions--offline');
-          preparedRabbit.then((image) => {
-            if (!image || !button.isConnected || document.hidden) return;
-            const reducedMotion = prefersReducedMotion.matches;
-            const amount = reducedMotion ? 1 : 6;
-            launchRabbitBurst(button, image, amount, reducedMotion);
-          });
         } catch (error) {
           likeButtons.forEach((item) => {
             item.title = '按讚暫時失敗，請稍後再試';
@@ -721,6 +775,8 @@
     }
 
     async function loadStats() {
+      const revision = likeRevision;
+      const canUpdateLikes = !isLikePending;
       try {
         const response = await fetch(apiBase + '/stats?post=' + encodeURIComponent(postPath), {
           headers: { Accept: 'application/json' },
@@ -731,8 +787,11 @@
         const payload = await response.json();
         const stats = extractStats(payload);
         setCountText(viewsValues, formatCount(stats.views));
-        setCountText(likesValues, formatCount(stats.likes));
+        if (canUpdateLikes && !isLikePending && revision === likeRevision) {
+          setCountText(likesValues, formatCount(stats.likes));
+        }
       } catch (error) {
+        if (revision !== likeRevision || isLikePending) return;
         root.classList.add('post-interactions--offline');
         announce('目前無法載入統計；仍可嘗試送出喜歡。');
         setCountText(viewsValues, '--');
@@ -741,6 +800,8 @@
     }
 
     async function recordView() {
+      const revision = likeRevision;
+      const canUpdateLikes = !isLikePending;
       sessionStorage.setItem(viewedSessionKey, '1');
 
       try {
@@ -749,7 +810,7 @@
         if (stats.views !== null) {
           setCountText(viewsValues, formatCount(stats.views));
         }
-        if (stats.likes !== null) {
+        if (stats.likes !== null && canUpdateLikes && !isLikePending && revision === likeRevision) {
           setCountText(likesValues, formatCount(stats.likes));
         }
       } catch (error) {
@@ -868,13 +929,18 @@
     });
   }
 
-  function launchRabbitBurst(button, preparedImage, amount, reducedMotion) {
+  function launchRabbitBurst(button, preparedImage, amount, reducedMotion, activeRabbits) {
     const rect = button.getBoundingClientRect();
     const baseX = rect.left + rect.width * 0.5;
     const baseY = rect.top + rect.height * 0.45;
     if (rect.bottom < 0 || rect.top > window.innerHeight) return;
 
     const fragment = document.createDocumentFragment();
+
+    // Preserve active trajectories; skip overload without queueing a late celebration.
+    if (activeRabbits.size + amount > 48) {
+      return;
+    }
 
     for (let index = 0; index < amount; index += 1) {
       const burst = document.createElement('span');
@@ -893,8 +959,10 @@
       const cleanup = () => {
         burst.remove();
         window.clearTimeout(cleanupTimer);
+        activeRabbits.delete(burst);
       };
       const cleanupTimer = window.setTimeout(cleanup, 1500);
+      activeRabbits.set(burst, cleanup);
       burst.addEventListener('animationend', cleanup, { once: true });
       burst.addEventListener('animationcancel', cleanup, { once: true });
     }

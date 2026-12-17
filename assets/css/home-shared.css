@@ -726,32 +726,17 @@ body.mobile-nav-locked {
 
 @keyframes post-rabbit-burst {
   0% {
-    opacity: 0;
+    opacity: 1;
     transform: translate3d(0, 0, 0) scale(0.9);
   }
 
-  15% {
-    opacity: 1;
+  80% {
+    opacity: 0.9;
   }
 
   100% {
     opacity: 0;
     transform: translate3d(var(--burst-x), var(--burst-y), 0) scale(1.45);
-  }
-}
-
-@keyframes post-like-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  35% {
-    transform: scale(0.84);
-  }
-
-  65% {
-    transform: scale(1.24);
   }
 }
 
